@@ -1,0 +1,300 @@
+{
+  "fhn_unit_test": {
+    "benchmark": "Synthetic Unit Test: 2D Stochastic FitzHugh-Nagumo (D=0.05, c=3.0->0.55)",
+    "n_null": 100,
+    "n_alt": 100,
+    "alpha": 0.05,
+    "unified_whitened": {
+      "auroc": 1.0,
+      "recall": 1.0,
+      "null_far": 0.0,
+      "ville_check": {
+        "P_cross": 0.0,
+        "ville_bound_satisfied": true,
+        "D_bN_predictable_decrease": 0.42001,
+        "D_bN_nonnegative": true
+      },
+      "median_delay_steps": 2700.0
+    },
+    "split_flow_whitened": {
+      "auroc": 1.0,
+      "recall": 1.0,
+      "null_far": 0.0,
+      "ville_check": {
+        "P_cross": 0.0,
+        "ville_bound_satisfied": true,
+        "D_bN_predictable_decrease": 0.43309,
+        "D_bN_nonnegative": true
+      },
+      "median_delay_steps": 2700.0
+    },
+    "unified_unwhitened_ablation": {
+      "auroc": 1.0,
+      "recall": 1.0,
+      "null_far": 0.0,
+      "ville_check": {
+        "P_cross": 0.0,
+        "ville_bound_satisfied": true,
+        "D_bN_predictable_decrease": 0.46917,
+        "D_bN_nonnegative": true
+      },
+      "median_delay_steps": 2700.0
+    },
+    "two_sided_variance": {
+      "auroc": 0.9685,
+      "recall": 0.39,
+      "null_far": 0.02
+    },
+    "two_sided_norm": {
+      "auroc": 0.5819,
+      "recall": 0.08,
+      "null_far": 0.04
+    },
+    "two_sided_speed": {
+      "auroc": 0.9366,
+      "recall": 0.44,
+      "null_far": 0.02
+    }
+  },
+  "neural_rollout_benchmark": {
+    "benchmark": "External Neural Rollout Drift (PyTorch MLP on 4D Coupled Van der Pol, OOD Init)",
+    "n_null": 100,
+    "n_alt": 100,
+    "alpha": 0.05,
+    "unified_whitened": {
+      "auroc": 0.8406,
+      "recall": 0.58,
+      "null_far": 0.11,
+      "ville_check": {
+        "P_cross": 0.11,
+        "ville_bound_satisfied": false,
+        "D_bN_predictable_decrease": -4.52158,
+        "D_bN_nonnegative": false
+      }
+    },
+    "split_flow_whitened": {
+      "auroc": 0.7337,
+      "recall": 0.28,
+      "null_far": 0.1,
+      "ville_check": {
+        "P_cross": 0.1,
+        "ville_bound_satisfied": false,
+        "D_bN_predictable_decrease": -3.2099,
+        "D_bN_nonnegative": false
+      }
+    },
+    "unified_unwhitened_ablation": {
+      "auroc": 0.7936,
+      "recall": 0.35,
+      "null_far": 0.12,
+      "ville_check": {
+        "P_cross": 0.12,
+        "ville_bound_satisfied": false,
+        "D_bN_predictable_decrease": -2.53402,
+        "D_bN_nonnegative": false
+      }
+    },
+    "two_sided_variance": {
+      "auroc": 0.7837,
+      "recall": 0.24,
+      "null_far": 0.06
+    },
+    "two_sided_norm": {
+      "auroc": 0.5944,
+      "recall": 0.23,
+      "null_far": 0.06
+    },
+    "two_sided_speed": {
+      "auroc": 0.76,
+      "recall": 0.25,
+      "null_far": 0.06
+    }
+  },
+  "high_dim_192_scaling": {
+    "benchmark": "High-Dimensional Latent Scaling (d=192, k=8 PCA Subspace + Orth Residual)",
+    "n_null": 80,
+    "n_alt": 80,
+    "alpha": 0.05,
+    "unified_whitened": {
+      "auroc": 1.0,
+      "recall": 1.0,
+      "null_far": 0.0,
+      "ville_check": {
+        "P_cross": 0.0,
+        "ville_bound_satisfied": true,
+        "D_bN_predictable_decrease": 0.51619,
+        "D_bN_nonnegative": true
+      }
+    },
+    "split_flow_whitened": {
+      "auroc": 1.0,
+      "recall": 1.0,
+      "null_far": 0.0,
+      "ville_check": {
+        "P_cross": 0.0,
+        "ville_bound_satisfied": true,
+        "D_bN_predictable_decrease": 0.136,
+        "D_bN_nonnegative": true
+      }
+    },
+    "unified_unwhitened_ablation": {
+      "auroc": 1.0,
+      "recall": 1.0,
+      "null_far": 0.0,
+      "ville_check": {
+        "P_cross": 0.0,
+        "ville_bound_satisfied": true,
+        "D_bN_predictable_decrease": 0.19476,
+        "D_bN_nonnegative": true
+      }
+    },
+    "two_sided_variance": {
+      "auroc": 1.0,
+      "recall": 1.0,
+      "null_far": 0.075
+    },
+    "two_sided_norm": {
+      "auroc": 1.0,
+      "recall": 1.0,
+      "null_far": 0.0375
+    },
+    "two_sided_speed": {
+      "auroc": 1.0,
+      "recall": 1.0,
+      "null_far": 0.025
+    }
+  },
+  "controls_and_stress_tests": {
+    "stress_test_translation_drift": {
+      "benchmark": "Adversarial Stress Test A: Pure Translation Drift",
+      "n_null": 100,
+      "n_alt": 100,
+      "alpha": 0.05,
+      "unified_whitened": {
+        "auroc": 1.0,
+        "recall": 1.0,
+        "null_far": 0.0,
+        "ville_check": {
+          "P_cross": 0.0,
+          "ville_bound_satisfied": true,
+          "D_bN_predictable_decrease": 0.5196,
+          "D_bN_nonnegative": true
+        }
+      },
+      "split_flow_whitened": {
+        "auroc": 0.5751,
+        "recall": 0.0,
+        "null_far": 0.01,
+        "ville_check": {
+          "P_cross": 0.01,
+          "ville_bound_satisfied": true,
+          "D_bN_predictable_decrease": 0.16136,
+          "D_bN_nonnegative": true
+        }
+      },
+      "unified_unwhitened_ablation": {
+        "auroc": 1.0,
+        "recall": 1.0,
+        "null_far": 0.0,
+        "ville_check": {
+          "P_cross": 0.0,
+          "ville_bound_satisfied": true,
+          "D_bN_predictable_decrease": 0.56038,
+          "D_bN_nonnegative": true
+        }
+      },
+      "two_sided_variance": {
+        "auroc": 0.5672,
+        "recall": 0.02,
+        "null_far": 0.03
+      },
+      "two_sided_norm": {
+        "auroc": 1.0,
+        "recall": 1.0,
+        "null_far": 0.05
+      },
+      "two_sided_speed": {
+        "auroc": 0.4591,
+        "recall": 0.03,
+        "null_far": 0.02
+      }
+    },
+    "stress_test_oscillatory_blowup": {
+      "benchmark": "Adversarial Stress Test B: High-Frequency Oscillatory Blow-up",
+      "n_null": 100,
+      "n_alt": 100,
+      "alpha": 0.05,
+      "unified_whitened": {
+        "auroc": 1.0,
+        "recall": 1.0,
+        "null_far": 0.0,
+        "ville_check": {
+          "P_cross": 0.0,
+          "ville_bound_satisfied": true,
+          "D_bN_predictable_decrease": 0.5196,
+          "D_bN_nonnegative": true
+        }
+      },
+      "split_flow_whitened": {
+        "auroc": 1.0,
+        "recall": 1.0,
+        "null_far": 0.01,
+        "ville_check": {
+          "P_cross": 0.01,
+          "ville_bound_satisfied": true,
+          "D_bN_predictable_decrease": 0.16136,
+          "D_bN_nonnegative": true
+        }
+      },
+      "unified_unwhitened_ablation": {
+        "auroc": 1.0,
+        "recall": 1.0,
+        "null_far": 0.0,
+        "ville_check": {
+          "P_cross": 0.0,
+          "ville_bound_satisfied": true,
+          "D_bN_predictable_decrease": 0.56038,
+          "D_bN_nonnegative": true
+        }
+      },
+      "two_sided_variance": {
+        "auroc": 1.0,
+        "recall": 1.0,
+        "null_far": 0.03
+      },
+      "two_sided_norm": {
+        "auroc": 1.0,
+        "recall": 1.0,
+        "null_far": 0.05
+      },
+      "two_sided_speed": {
+        "auroc": 1.0,
+        "recall": 1.0,
+        "null_far": 0.02
+      }
+    },
+    "straightening_negative_control": {
+      "benchmark": "Negative Control: Healthy Goal-Directed Path Straightening",
+      "n_straightened": 100,
+      "alpha": 0.05,
+      "false_alarm_rate_on_straightening": 0.01,
+      "control_passed": true
+    }
+  },
+  "audit_record": {
+    "schema_version": "persistence-monitor-audit.v3",
+    "alpha_budget": 0.05,
+    "ville_threshold": 20.0,
+    "lean_certificate_anchors": {
+      "fhn_vorticity_exact": "PersistenceMechanics/FitzHughNagumo.lean::fhn_vorticity_at_three (-5/3 at c=3)",
+      "cleansheet_stage2": "JohnnyAReed/persistence-mechanics@41b061b (cLEANsheet Verified Gold)"
+    },
+    "calibration_digest": "6a0351a495cc7c71",
+    "suite_summaries": {
+      "fhn_far": 0.0,
+      "neural_far": 0.11,
+      "hd_192_far": 0.0,
+      "straightening_far": 0.01
+    }
+  }
+}

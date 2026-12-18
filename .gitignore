@@ -1,0 +1,10 @@
+__pycache__/
+*.pyc
+*.egg-info/
+.venv/
+build/
+dist/
+fhn_example_trace.npz
+.venv/
+__pycache__/
+*.egg-info/
