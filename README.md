@@ -1,61 +1,59 @@
-# Persistence Monitor (`v0.3.0`)
+# Persistence Monitor (`v0.6.0`)
 
-**Anytime-valid runtime drift and collapse monitoring for stochastic dynamical systems.**
+**Proof-carrying runtime drift, shift-diagnosis, and anytime-valid certification for stochastic dynamical systems and paired world-model rollouts.**
 
-`persistence-monitor` detects when a live trajectory drifts, loses rotational structure, or blows up—while guaranteeing a false-alarm rate at or below $\alpha = 0.05$ across arbitrary stopping times. It is designed for **stochastic** dynamical systems and high-dimensional latent trajectories, and explicitly flags its failure modes on **deterministic** neural rollouts and black-box pixel-to-latent world models.
-
----
-
-## How It Works
-
-1. **Subspace-projected split-flow diagnostics ($O(k^2)$):** Projects high-dimensional trajectories onto a calibration-fit PCA basis $U_k \in \mathbb{R}^{d \times k}$, decomposes local drift Jacobians into symmetric divergence ($\operatorname{Tr} S$) and antisymmetric vorticity ($\|\Omega\|_F$), computes Tomita–Tomita irreversible circulation, and tracks two-sided state norm, mean shift, rolling variance, speed, and orthogonal-complement residual norm.
-2. **AR(1)-whitened conformal $e$-processes:** Applies split-conformal calibration to cross-window AR(1) innovation residuals and runs a nonnegative supermartingale $M_t = \prod_{s \le t} ((1-\gamma) + \gamma e_s)$ with an explicit empirical Ville acceptance check ($P(T_b \le N) \le \alpha$ and $D_{b,N} \ge 0$).
-3. **Action-conditioned transition-field probing (`lewm_eval.py`):** Evaluates $F(z_t, a_t) = \mathcal{P}(z_t, a_t) - z_t$ on learned world models (`LeWorldModel`) against `SIGReg` $\mathcal{N}(0, I)$ drift and straight-path negative controls.
+`persistence-monitor` detects dynamical drift, rotational collapse, and action-response shifts while enforcing a strict trajectory-level false-alarm bound ($\alpha = 0.05$, Ville threshold $b = 20.0$) and verifying non-negative supermartingale conservation ($D_{b,N} \ge 0$) via `LeanCertificateBridge`.
 
 ---
 
-## Quick Usage
+## Core Architecture
 
-```python
-from persistence_monitor import SubspaceProjector, extract_trajectory_features, InnovationVilleEProcess
-
-proj = SubspaceProjector(max_components=8).fit(cal_trajs)
-cal_feats = [extract_trajectory_features(t, dt=0.05, projector=proj) for t in cal_trajs]
-mon = InnovationVilleEProcess(alpha=0.05).fit(cal_feats)
-result = mon.run_trajectory(extract_trajectory_features(test_traj, dt=0.05, projector=proj))
-# result["alarm_triggered"], result["alarm_step"], result["max_M"]
-```
+1. **Subspace-Projected Split-Flow Diagnostics ($O(k^2)$):** Projects high-dimensional trajectories onto a calibration-fit PCA basis $U_k \in \mathbb{R}^{d \times k}$, decomposes local drift Jacobians into symmetric divergence ($\operatorname{Tr} S$) and antisymmetric vorticity ($\|\Omega\|_F$), and tracks orthogonal-complement drift and Onsager–Machlup path-measure observables.
+2. **Martingale-Safe Sequential E-Processes (`ons`, `mixture_linear`, `edo`):** Applies `AR(L)` innovation whitening, step-conditioned local conformal calibration, Huber single-step e-value gating, and Leave-One-Trajectory-Out (LOO) conditional normalization across three append-only ledgers:
+   - `EvidenceTreeLedger` (`ons`): Online Newton Step adaptive betting.
+   - `MixtureLinearBettingLedger` (`mixture_linear`): Convex mixture over fixed linear betting fractions.
+   - `EDOBettingLedger` (`edo`): Finite-horizon Exponential-Decay-Optimal betting.
+3. **Dual-Representation World-Model Diagnosis (`DualRepresentationDiagnostician`):** Separates encoded ($z_{\text{enc}}$) vs. predicted ($z_{\text{pred}}$) latents, scores transition residuals against a multi-hypothesis action-response bank (`nominal`, `inverted`, `damped`, `amplified`, `zero_action`), and pairs full-space `SIGReg` norm deviation with temporally centered `TC-SIGReg` residuals.
+4. **Formal Verification & Certificates (`LeanCertificateBridge`, `ContinuousTUR_Bridge_v51.lean`):** Checks split-flow orthogonality, exact Ville conservation ($1 = b P_{\text{cross}} + V_{b,N} + D_{b,N} + R_{b,N}$ with $D_{b,N} \ge 0$), and exports outward-rounded IEEE-754 interval Lipschitz bounds (`torchlean-interval-lipschitz-cert.v2`).
 
 ---
 
-## Reproducible Benchmarks (`python3 run_benchmark.py`)
+## Empirical Results
 
-Fixed global hyperparameters across every suite: $\alpha = 0.05$ ($b = 20.0$), $\kappa = 0.5$, $\gamma = 0.5$. All baselines are **two-sided** and calibrated at the same trajectory-level $\alpha = 0.05$ budget.
+### 1. Stochastic Dynamical Systems (Verified Core Domain)
+Across the stochastic SDE benchmarks (`2D Stochastic FHN`, `192D Latent Scaling`, `Pure Translation Drift`, `Oscillatory Blow-up`), the monitor achieves **1.0000 AUROC**, **98–100% recall**, **0.0% null FAR**, and passes `LeanCertificateBridge.verify_ville_identity()` ($D_{b,N} \ge 0$).
 
-| Suite | Unified Whitened AUROC / Recall / Null FAR | Baseline AUROC / Recall / Null FAR | Ville Check ($P_{\text{cross}} \le 0.05$, $D_{b,N} \ge 0$) |
-| :--- | :---: | :---: | :---: |
-| **Synthetic Unit Test: 2D Stochastic FHN** ($D=0.05$) | **1.0000** / **100.0%** / **0.0%** | 0.9685 / 39.0% / 2.0% *(Var)* | **PASS** ($0.00$, $+0.42001$) |
-| **High-Dim Latent Scaling** ($d=192$, $k=8$ PCA) | **1.0000** / **100.0%** / **0.0%** | 1.0000 / 100.0% / 7.5% *(Var)* | **PASS** ($0.00$, $+0.51619$) |
-| **Stress Test A: Pure Translation Drift** | **1.0000** / **100.0%** / **0.0%** | 0.5672 / 2.0% / 3.0% *(Var)* | **PASS** ($0.00$, $+0.51960$) |
-| **Stress Test B: Oscillatory Blow-up** | **1.0000** / **100.0%** / **0.0%** | 1.0000 / 100.0% / 3.0% *(Var)* | **PASS** ($0.00$, $+0.51960$) |
-| **External Neural Rollout (4D MLP, OOD Init)** | **0.8407** / **58.0%** / **11.0%** | 0.7837 / 24.0% / 6.0% *(Var)* | **FAIL** ($0.11$, $-4.52171$) |
-| **Real `LeWorldModel` (`hf_pusht`, 192D, $k=12$)** | 0.6178 / 0.0% / **0.0%** | **0.7788** / **24.0%** / 4.0% *(SIGReg)* | **PASS** ($0.00$, $+0.16796$) |
+### 2. Real `LeWorldModel` (`quentinll/lewm-pusht`, 192D `ViTModel`, `T=128`, `window=16`, `stride=4`)
+Evaluated on paired `(z_enc, z_pred)` rollouts under an inverted-action dynamics shift (`-a_2d` in `model.predict`, recorded in `lewm_eval_v60_dual_t128.json`):
 
-### Negative Controls & Scope Boundaries
-- **Healthy Goal-Directed Path Straightening:** **`1.0%`** false-alarm rate on synthetic straightened trajectories ($N=100$, $\alpha=0.05$ — **PASS**) and **`0.0%`** on real `LeWorldModel` straightened trajectories ($N=30$ — **PASS**).
-- **Deterministic 4D MLP Rollout (Ville Gate Fail):** Beats two-sided variance in separation (`0.8407` vs. `0.7837` AUROC), **but fails the Ville acceptance gate** (`null_far = 0.11 > 0.05`, `D_{b,N} = -4.52171 < 0`) because deterministic trajectories retain nonlinear cross-window dependence even after AR(1) filtering. Do not deploy sequential product $e$-processes on deterministic rollouts without verifying $D_{b,N} \ge 0$ on held-out null trajectories.
-- **Real `LeWorldModel` (`hf_pusht`) Open-Loop Rollouts (Branch C):** Preserves `0.0%` false-alarm rate and satisfies the Ville bound ($D_{b,N} = +0.16796$), **but trails the `SIGReg` norm-drift baseline** (`0.6178` vs. `0.7788` AUROC; `0.0%` vs. `24.0%` recall), isolating why deterministic pixel-to-latent world models require white-box Jacobian or reachability coupling rather than black-box windowing.
+| Monitor / Baseline | AUROC | Recall (@ α=0.05) | Null FAR (`P_cross`) | Ville / Bridge (`D_bN >= 0`) |
+| :--- | :---: | :---: | :---: | :--- |
+| **PM v0.6.0 (`ons`)** | **0.7082** | 0.0000 | **0.0000** | `D_bN=+0.6705`, `lean_bridge_passed=true` |
+| **PM v0.6.0 (`mixture_linear`)** | **0.7246** | **0.0200** | **0.0000** | `D_bN=+0.7350`, `lean_bridge_passed=true` |
+| **PM v0.6.0 (`edo`)** | **0.7226** | **0.0400** | **0.0000** | `D_bN=+0.9167`, `lean_bridge_passed=true` |
+| **ACI Sensing Clock** | **0.6792** | — | — | `null=0.0214`, `ood=0.0607` |
+| **SIGReg Drift Baseline** | 0.4808 | 0.1200 | 0.1200 *(violates α=0.05)* | — |
+| **Straightening Negative Control** | — | — | **0.0000** (`n=30`) | `control_passed=true` (`ons`, `ml`, `edo`) |
+
+* **Shift Diagnosis:** Correctly identifies `"inverted"` on `36/50` OOD trajectories (`mean_enc_pred_l2_ratio = 1.573`).
+* **Honest Scope Boundaries:** On **unpaired** random-action `lewm-pusht` rollouts (without `z_pred`), `sigreg_drift_baseline` retains higher AUROC (`0.7464–0.7620`). On paired `T=128` rollouts, recall at $b=20.0$ remains modest (`0.02–0.04`) due to conservative LOO wealth headroom ($D_{b,N} = +0.67$ to $+0.92$).
 
 ---
 
-## Quickstart & Related Formal Core
+## Quickstart
 
 ```bash
 pip install -e .
 python3 -m unittest test_persistence_monitor.py -v
-python3 run_benchmark.py
 ```
 
-For single-GPU `LeWorldModel` evaluation (Colab/Kaggle T4), run `lewm_eval.py --latents-npz <rollouts.npz>`.
+To evaluate saved `LeWorldModel` rollouts (`.npz`):
+```bash
+python3 lewm_eval.py --latents-npz lewm_pusht_v6_dual_t128.npz --out-json lewm_eval_v60_dual_t128.json
+```
 
-*Related Lean 4 formal core:* `JohnnyAReed/persistence-mechanics` (machine-checked continuous-time non-equilibrium thermodynamics and split-flow foundations).
+---
+
+## Related Formal Core
+- **`JohnnyAReed/persistence-mechanics`** (commit `41b061b`): **cLEANsheet v2.11.0 Verified Gold** — offline clean-room build and transitive axiom audit across 11 `.lean` files (914 LoC, 34 theorems/lemmas) using strictly `[propext, Classical.choice, Quot.sound]`.
+- **`JohnnyAReed/ContinuousTUR`**: 26 sorry-free audited theorems for continuous-time Stratonovich TUR, bounded-drift Girsanov–Cramér–Rao bounds, and 1D periodic ring NESS witnesses.

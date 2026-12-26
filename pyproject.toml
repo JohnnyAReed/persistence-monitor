@@ -4,8 +4,8 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "persistence-monitor"
-version = "0.3.0"
-description = "Subspace split-flow geometry and AR(1)-whitened anytime-valid e-process monitor"
+version = "0.6.0"
+description = "Proof-carrying split-flow, dual-representation, and anytime-valid e-process monitor"
 readme = "README.md"
 requires-python = ">=3.10"
 dependencies = [

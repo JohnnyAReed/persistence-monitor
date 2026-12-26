@@ -1,22 +1,14 @@
 """
-lewm_eval.py — Colab / Single-GPU Evaluation Harness for LeWorldModel (LeWM)
+lewm_eval_v60.py — Dual-Representation, Belief-Recovery & EDO Evaluation Harness (v0.6.0)
 
-Designed to run on a free Colab/Kaggle T4 GPU after cloning/installing `le-wm`:
-  git clone https://github.com/lucas-maes/le-wm.git
-  pip install -e le-wm
+Supports both:
+  - Single-stream action-conditioned rollouts (backward-compatible with v5 .npz files)
+  - Paired dual-representation rollouts (cal_pred, null_pred, ood_pred) separating
+    encoded vs. predicted latents (arXiv:2612.07580) + Multi-Hypothesis Belief Recovery
+    (arXiv:2612.01237) + TC-SIGReg decoupling (arXiv:2607.26924).
 
-Tests:
-  1. Action-Conditioned Transition-Field Diagnostics:
-       F(z_t, a_t) = P(z_t, a_t) - z_t
-     Supports both black-box trajectory features (SubspaceProjector k=12 +
-     InnovationVilleEProcess) and white-box autograd Jacobians (J_z F, J_a F).
-  2. Fair Baselines at identical trajectory-level alpha = 0.05:
-     - SIGReg N(0, I) covariance/norm drift
-     - Multi-step JEPA prediction residual ||z_hat_{t+k} - z_{t+k}||_2
-     - Two-sided rolling variance
-  3. Straightening-vs-Collapse Negative Control:
-     Evaluates whether healthy curvature-regularized checkpoints trigger
-     false alarms (must satisfy FAR <= alpha and D_{b,N} >= 0).
+Benchmarks ONS, Mixture-of-Linear (ML), and finite-horizon EDO betting against
+SIGReg norm-drift and ACI sensing-clock baselines.
 """
 
 from __future__ import annotations
@@ -24,97 +16,31 @@ from __future__ import annotations
 import argparse
 import json
 import numpy as np
-import torch
 from sklearn.metrics import roc_auc_score
 
 from persistence_monitor import (
     SubspaceProjector,
     extract_trajectory_features,
-    action_conditioned_transition_metrics,
-    InnovationVilleEProcess,
+    DualRepresentationDiagnostician,
+    DUAL_REP_KEYS,
+    SINGLE_STREAM_ACTION_KEYS,
+    MartingaleSafeVilleEProcess,
+    AdaptiveConformalDeadline,
+    LeanCertificateBridge,
     exact_ville_decomposition,
     UNIFIED_KEYS,
 )
 
 ALPHA = 0.05
-KAPPA = 0.5
-GAMMA = 0.5
 
 
 def compute_sigreg_drift_scores(z_traj: np.ndarray) -> np.ndarray:
-    """
-    Two-sided deviation from the isotropic Gaussian N(0, I) target
-    enforced by LeWM's SIGReg regularizer.
-    """
     d = z_traj.shape[1]
     norms = np.linalg.norm(z_traj, axis=1)
-    expected_norm = np.sqrt(d)
-    return np.abs(norms - expected_norm)
+    return np.abs(norms - np.sqrt(d))
 
 
-def extract_lewm_whitebox_jacobians(
-    predictor_fn,
-    z_seq: torch.Tensor,
-    a_seq: torch.Tensor,
-    max_steps: int = 32,
-) -> list[dict[str, float]]:
-    """
-    Compute exact action-conditioned transition-field Jacobians J_z F and J_a F
-    via PyTorch autograd (white-box mode) on a rollout sequence.
-    """
-    results = []
-    steps = min(len(a_seq), max_steps)
-    for t in range(steps):
-        z_t = z_seq[t].detach().requires_grad_(True)
-        a_t = a_seq[t].detach().requires_grad_(True)
-
-        def f_z(z_in):
-            return predictor_fn(z_in.unsqueeze(0), a_t.unsqueeze(0)).squeeze(0) - z_in
-
-        def f_a(a_in):
-            return predictor_fn(z_t.unsqueeze(0), a_in.unsqueeze(0)).squeeze(0) - z_t
-
-        J_z = torch.autograd.functional.jacobian(f_z, z_t).detach().cpu().numpy()
-        J_a = torch.autograd.functional.jacobian(f_a, a_t).detach().cpu().numpy()
-        with torch.no_grad():
-            z_next_pred = predictor_fn(z_t.unsqueeze(0), a_t.unsqueeze(0)).squeeze(0).cpu().numpy()
-        z_next_true = z_seq[t + 1].detach().cpu().numpy() if t + 1 < len(z_seq) else None
-
-        # Project J_z to top-8 SVD modes of J_z for split-flow stability
-        u, _, _ = np.linalg.svd(J_z, full_matrices=False)
-        U_k = u[:, : min(8, J_z.shape[0])]
-        J_z_sub = U_k.T @ J_z @ U_k
-        results.append(
-            action_conditioned_transition_metrics(
-                z_t.detach().cpu().numpy(),
-                z_next_pred,
-                z_next_true=z_next_true,
-                J_z=J_z_sub,
-                J_a=J_a,
-            )
-        )
-    return results
-
-
-def evaluate_latent_rollouts(
-    cal_latents: list[np.ndarray],
-    null_latents: list[np.ndarray],
-    ood_latents: list[np.ndarray],
-    straightened_latents: list[np.ndarray] | None = None,
-    window: int = 16,
-    stride: int = 16,
-    k_subspace: int = 12,
-) -> dict:
-    """
-    Run the full v3 protocol on extracted 192D LeWM latent trajectories.
-    """
-    proj = SubspaceProjector(max_components=k_subspace).fit(cal_latents)
-    cal_f = [extract_trajectory_features(z, dt=1.0, window=window, stride=stride, projector=proj) for z in cal_latents]
-    null_f = [extract_trajectory_features(z, dt=1.0, window=window, stride=stride, projector=proj) for z in null_latents]
-    ood_f = [extract_trajectory_features(z, dt=1.0, window=window, stride=stride, projector=proj) for z in ood_latents]
-
-    mon = InnovationVilleEProcess(alpha=ALPHA, kappa=KAPPA, gamma=GAMMA, feature_keys=UNIFIED_KEYS, whiten=True).fit(cal_f)
-
+def _run_monitor(mon: MartingaleSafeVilleEProcess, null_f, ood_f) -> dict:
     null_M, ood_M, M_paths = [], [], []
     null_alarms, ood_alarms = 0, 0
     for f0 in null_f:
@@ -126,23 +52,104 @@ def evaluate_latent_rollouts(
         r1 = mon.run_trajectory(f1)
         ood_M.append(r1["max_M"])
         ood_alarms += int(r1["alarm_triggered"])
+    y_true = np.array([0] * len(null_f) + [1] * len(ood_f))
+    ville = exact_ville_decomposition(np.vstack(M_paths), b=1.0 / ALPHA)
+    ville_cert = LeanCertificateBridge.verify_ville_identity(ville)
+    return {
+        "auroc": round(float(roc_auc_score(y_true, np.log1p(null_M + ood_M))), 4),
+        "recall": round(ood_alarms / len(ood_f), 4),
+        "null_far": round(null_alarms / len(null_f), 4),
+        "ville_check": {**ville, "lean_bridge_passed": ville_cert["passed"]},
+    }
 
-    # SIGReg N(0, I) drift baseline
+
+def _summarize_diagnosis(diag: DualRepresentationDiagnostician, null_f, ood_f) -> dict:
+    ood_hyps = [int(f["best_hypothesis_idx"][0]) for f in ood_f]
+    counts = {name: 0 for name in diag.HYPOTHESIS_NAMES}
+    for h in ood_hyps:
+        counts[diag.HYPOTHESIS_NAMES[h]] += 1
+    dominant_hyp = max(counts, key=counts.get)
+
+    null_sig = float(np.mean([np.mean(f["sigreg_norm_dev"]) for f in null_f]))
+    ood_sig = float(np.mean([np.mean(f["sigreg_norm_dev"]) for f in ood_f]))
+    null_tc_p = float(np.mean([np.mean(f["tc_persistent_shift"]) for f in null_f]))
+    ood_tc_p = float(np.mean([np.mean(f["tc_persistent_shift"]) for f in ood_f]))
+    null_bel = float(np.mean([np.mean(f["belief_ll_ratio"]) for f in null_f]))
+    ood_bel = float(np.mean([np.mean(f["belief_ll_ratio"]) for f in ood_f]))
+    null_ep = float(np.mean([np.mean(f["enc_pred_l2"]) for f in null_f]))
+    ood_ep = float(np.mean([np.mean(f["enc_pred_l2"]) for f in ood_f]))
+
+    return {
+        "dominant_ood_action_hypothesis": dominant_hyp,
+        "ood_hypothesis_counts": counts,
+        "mean_sigreg_norm_dev_ratio": round(ood_sig / max(1e-6, null_sig), 3),
+        "mean_tc_persistent_shift_ratio": round(ood_tc_p / max(1e-6, null_tc_p), 3),
+        "mean_belief_ll_ratio_delta": round(ood_bel - null_bel, 4),
+        "mean_enc_pred_l2_ratio": round(ood_ep / max(1e-6, null_ep), 3) if null_ep > 0 else None,
+    }
+
+
+def evaluate_world_model_rollouts(
+    cal_latents: list[np.ndarray],
+    null_latents: list[np.ndarray],
+    ood_latents: list[np.ndarray],
+    cal_actions: list[np.ndarray] | None = None,
+    null_actions: list[np.ndarray] | None = None,
+    ood_actions: list[np.ndarray] | None = None,
+    cal_pred: list[np.ndarray] | None = None,
+    null_pred: list[np.ndarray] | None = None,
+    ood_pred: list[np.ndarray] | None = None,
+    straightened_latents: list[np.ndarray] | None = None,
+    straightened_actions: list[np.ndarray] | None = None,
+    straightened_pred: list[np.ndarray] | None = None,
+    window: int = 16,
+    stride: int = 4,
+    k_subspace: int = 12,
+) -> dict:
+    proj = SubspaceProjector(max_components=k_subspace).fit(cal_latents)
+    has_actions = cal_actions is not None and null_actions is not None and ood_actions is not None
+    has_dual = has_actions and cal_pred is not None and null_pred is not None and ood_pred is not None
+
+    if has_actions:
+        diag = DualRepresentationDiagnostician(proj).fit(cal_latents, cal_actions)
+        if has_dual:
+            cal_f = [diag.extract_features(z, a, zp, window=window, stride=stride) for z, a, zp in zip(cal_latents, cal_actions, cal_pred)]
+            null_f = [diag.extract_features(z, a, zp, window=window, stride=stride) for z, a, zp in zip(null_latents, null_actions, null_pred)]
+            ood_f = [diag.extract_features(z, a, zp, window=window, stride=stride) for z, a, zp in zip(ood_latents, ood_actions, ood_pred)]
+            keys = DUAL_REP_KEYS
+            mode_name = "dual_representation"
+        else:
+            cal_f = [diag.extract_features(z, a, None, window=window, stride=stride) for z, a in zip(cal_latents, cal_actions)]
+            null_f = [diag.extract_features(z, a, None, window=window, stride=stride) for z, a in zip(null_latents, null_actions)]
+            ood_f = [diag.extract_features(z, a, None, window=window, stride=stride) for z, a in zip(ood_latents, ood_actions)]
+            keys = SINGLE_STREAM_ACTION_KEYS
+            mode_name = "action_conditioned"
+    else:
+        diag = None
+        cal_f = [extract_trajectory_features(z, dt=1.0, window=window, stride=stride, projector=proj) for z in cal_latents]
+        null_f = [extract_trajectory_features(z, dt=1.0, window=window, stride=stride, projector=proj) for z in null_latents]
+        ood_f = [extract_trajectory_features(z, dt=1.0, window=window, stride=stride, projector=proj) for z in ood_latents]
+        keys = UNIFIED_KEYS
+        mode_name = "autonomous_latent"
+
+    mon_ons = MartingaleSafeVilleEProcess(alpha=ALPHA, feature_keys=keys, betting_mode="ons", score_mode="topk").fit(cal_f)
+    mon_ml = MartingaleSafeVilleEProcess(alpha=ALPHA, feature_keys=keys, betting_mode="mixture_linear", score_mode="topk").fit(cal_f)
+    mon_edo = MartingaleSafeVilleEProcess(alpha=ALPHA, feature_keys=keys, betting_mode="edo", score_mode="topk").fit(cal_f)
+
     sig_cal = [float(np.max(compute_sigreg_drift_scores(z))) for z in cal_latents]
     sig_thresh = float(np.quantile(sig_cal, 1.0 - ALPHA))
     sig_null = [float(np.max(compute_sigreg_drift_scores(z))) for z in null_latents]
     sig_ood = [float(np.max(compute_sigreg_drift_scores(z))) for z in ood_latents]
 
     y_true = np.array([0] * len(null_latents) + [1] * len(ood_latents))
-    ville = exact_ville_decomposition(np.vstack(M_paths), b=1.0 / ALPHA)
 
     report = {
-        "persistence_monitor_v3": {
-            "auroc": round(float(roc_auc_score(y_true, np.log1p(null_M + ood_M))), 4),
-            "recall": round(ood_alarms / len(ood_latents), 4),
-            "null_far": round(null_alarms / len(null_latents), 4),
-            "ville_check": ville,
-        },
+        "mode": mode_name,
+        "window": int(window),
+        "stride": int(stride),
+        "persistence_monitor_v60_ons": _run_monitor(mon_ons, null_f, ood_f),
+        "persistence_monitor_v60_mixture_linear": _run_monitor(mon_ml, null_f, ood_f),
+        "persistence_monitor_v60_edo": _run_monitor(mon_edo, null_f, ood_f),
         "sigreg_drift_baseline": {
             "auroc": round(float(roc_auc_score(y_true, sig_null + sig_ood)), 4),
             "recall": round(sum(s > sig_thresh for s in sig_ood) / len(ood_latents), 4),
@@ -150,31 +157,81 @@ def evaluate_latent_rollouts(
         },
     }
 
+    if has_actions and diag is not None:
+        report["diagnosis_summary"] = _summarize_diagnosis(diag, null_f, ood_f)
+
+        def aci_score_fn(f):
+            return (
+                f["sigreg_norm_dev"] / max(1e-6, float(np.std(f["sigreg_norm_dev"]) + 1.0))
+                + f["tc_persistent_shift"]
+                + 0.5 * f["belief_ll_ratio"]
+                + 0.5 * f["enc_pred_l2"]
+                + 0.25 * f["om_action_density"]
+            )
+
+        aci = AdaptiveConformalDeadline(alpha=ALPHA, eta_aci=0.05).fit(np.concatenate([aci_score_fn(f) for f in cal_f]))
+        aci_null = [aci.run_rollout(aci_score_fn(f)) for f in null_f]
+        aci_ood = [aci.run_rollout(aci_score_fn(f)) for f in ood_f]
+        report["aci_sensing_clock"] = {
+            "auroc": round(
+                float(roc_auc_score(y_true, [r["max_ratio"] for r in aci_null] + [r["max_ratio"] for r in aci_ood])),
+                4,
+            ),
+            "null_exceedance_rate": round(float(np.mean([r["exceedance_rate"] for r in aci_null])), 4),
+            "ood_exceedance_rate": round(float(np.mean([r["exceedance_rate"] for r in aci_ood])), 4),
+        }
+
     if straightened_latents is not None:
-        st_f = [extract_trajectory_features(z, dt=1.0, window=window, stride=stride, projector=proj) for z in straightened_latents]
-        st_alarms = sum(int(mon.run_trajectory(f)["alarm_triggered"]) for f in st_f)
+        if has_actions and straightened_actions is not None and diag is not None:
+            if has_dual and straightened_pred is not None:
+                st_f = [diag.extract_features(z, a, zp, window=window, stride=stride) for z, a, zp in zip(straightened_latents, straightened_actions, straightened_pred)]
+            else:
+                st_f = [diag.extract_features(z, a, None, window=window, stride=stride) for z, a in zip(straightened_latents, straightened_actions)]
+        else:
+            st_f = [extract_trajectory_features(z, dt=1.0, window=window, stride=stride, projector=proj) for z in straightened_latents]
+        st_ons_alarms = sum(int(mon_ons.run_trajectory(f)["alarm_triggered"]) for f in st_f)
+        st_ml_alarms = sum(int(mon_ml.run_trajectory(f)["alarm_triggered"]) for f in st_f)
+        st_edo_alarms = sum(int(mon_edo.run_trajectory(f)["alarm_triggered"]) for f in st_f)
         report["straightening_negative_control"] = {
             "n_trajectories": len(straightened_latents),
-            "false_alarm_rate": round(st_alarms / len(straightened_latents), 4),
-            "control_passed": bool((st_alarms / len(straightened_latents)) <= ALPHA),
+            "ons_false_alarm_rate": round(st_ons_alarms / len(straightened_latents), 4),
+            "ml_false_alarm_rate": round(st_ml_alarms / len(straightened_latents), 4),
+            "edo_false_alarm_rate": round(st_edo_alarms / len(straightened_latents), 4),
+            "control_passed": bool(
+                (st_ons_alarms / len(straightened_latents)) <= ALPHA
+                and (st_ml_alarms / len(straightened_latents)) <= ALPHA
+                and (st_edo_alarms / len(straightened_latents)) <= ALPHA
+            ),
         }
 
     return report
 
 
 def main():
-    parser = argparse.ArgumentParser(description="Evaluate Persistence Monitor v3 on saved LeWM latent rollouts (.npz).")
-    parser.add_argument("--latents-npz", type=str, required=True, help="Path to .npz with cal, null, ood, and optional straightened arrays (N, T, D).")
-    parser.add_argument("--out-json", type=str, default="lewm_eval_results.json")
+    parser = argparse.ArgumentParser(description="Evaluate Persistence Monitor v6.0 on saved LeWM rollouts (.npz).")
+    parser.add_argument("--latents-npz", type=str, required=True)
+    parser.add_argument("--out-json", type=str, default="lewm_eval_v60_results.json")
+    parser.add_argument("--window", type=int, default=16)
+    parser.add_argument("--stride", type=int, default=4)
     args = parser.parse_args()
 
     data = np.load(args.latents_npz)
-    cal = list(data["cal"])
-    null = list(data["null"])
-    ood = list(data["ood"])
-    straightened = list(data["straightened"]) if "straightened" in data else None
-
-    res = evaluate_latent_rollouts(cal, null, ood, straightened_latents=straightened)
+    res = evaluate_world_model_rollouts(
+        cal_latents=list(data["cal"]),
+        null_latents=list(data["null"]),
+        ood_latents=list(data["ood"]),
+        cal_actions=list(data["cal_actions"]) if "cal_actions" in data else None,
+        null_actions=list(data["null_actions"]) if "null_actions" in data else None,
+        ood_actions=list(data["ood_actions"]) if "ood_actions" in data else None,
+        cal_pred=list(data["cal_pred"]) if "cal_pred" in data else None,
+        null_pred=list(data["null_pred"]) if "null_pred" in data else None,
+        ood_pred=list(data["ood_pred"]) if "ood_pred" in data else None,
+        straightened_latents=list(data["straightened"]) if "straightened" in data else None,
+        straightened_actions=list(data["straightened_actions"]) if "straightened_actions" in data else None,
+        straightened_pred=list(data["straightened_pred"]) if "straightened_pred" in data else None,
+        window=args.window,
+        stride=args.stride,
+    )
     with open(args.out_json, "w") as f:
         json.dump(res, f, indent=2)
     print(json.dumps(res, indent=2))

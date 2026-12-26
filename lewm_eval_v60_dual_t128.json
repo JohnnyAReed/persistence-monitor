@@ -1,0 +1,87 @@
+{
+  "mode": "dual_representation",
+  "window": 16,
+  "stride": 4,
+  "persistence_monitor_v60_ons": {
+    "auroc": 0.7082,
+    "recall": 0.0,
+    "null_far": 0.0,
+    "ville_check": {
+      "b": 20.0,
+      "N": 29,
+      "K": 50,
+      "P_cross": 0.0,
+      "ville_bound_satisfied": true,
+      "V_bN_overshoot": 0.0,
+      "D_bN_predictable_decrease": 0.670541114688499,
+      "D_bN_nonnegative": true,
+      "R_bN_remaining": 0.32945888531150097,
+      "lean_bridge_passed": true
+    }
+  },
+  "persistence_monitor_v60_mixture_linear": {
+    "auroc": 0.7246,
+    "recall": 0.02,
+    "null_far": 0.0,
+    "ville_check": {
+      "b": 20.0,
+      "N": 29,
+      "K": 50,
+      "P_cross": 0.0,
+      "ville_bound_satisfied": true,
+      "V_bN_overshoot": 0.0,
+      "D_bN_predictable_decrease": 0.7350067324630549,
+      "D_bN_nonnegative": true,
+      "R_bN_remaining": 0.264993267536945,
+      "lean_bridge_passed": true
+    }
+  },
+  "persistence_monitor_v60_edo": {
+    "auroc": 0.7226,
+    "recall": 0.04,
+    "null_far": 0.0,
+    "ville_check": {
+      "b": 20.0,
+      "N": 29,
+      "K": 50,
+      "P_cross": 0.0,
+      "ville_bound_satisfied": true,
+      "V_bN_overshoot": 0.0,
+      "D_bN_predictable_decrease": 0.9167469421309743,
+      "D_bN_nonnegative": true,
+      "R_bN_remaining": 0.08325305786902573,
+      "lean_bridge_passed": true
+    }
+  },
+  "sigreg_drift_baseline": {
+    "auroc": 0.4808,
+    "recall": 0.12,
+    "null_far": 0.12
+  },
+  "diagnosis_summary": {
+    "dominant_ood_action_hypothesis": "inverted",
+    "ood_hypothesis_counts": {
+      "nominal": 5,
+      "inverted": 36,
+      "damped": 2,
+      "amplified": 0,
+      "zero_action": 7
+    },
+    "mean_sigreg_norm_dev_ratio": 1.011,
+    "mean_tc_persistent_shift_ratio": 1.013,
+    "mean_belief_ll_ratio_delta": 0.0103,
+    "mean_enc_pred_l2_ratio": 1.573
+  },
+  "aci_sensing_clock": {
+    "auroc": 0.6792,
+    "null_exceedance_rate": 0.0214,
+    "ood_exceedance_rate": 0.0607
+  },
+  "straightening_negative_control": {
+    "n_trajectories": 30,
+    "ons_false_alarm_rate": 0.0,
+    "ml_false_alarm_rate": 0.0,
+    "edo_false_alarm_rate": 0.0,
+    "control_passed": true
+  }
+}
